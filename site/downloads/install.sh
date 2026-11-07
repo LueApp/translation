@@ -3,7 +3,7 @@
 #
 # Installs the `ai-translate` binary into ~/.local/bin, registers a systemd
 # *user* service for the global-hotkey daemon, and adds an app-menu entry with
-# "Translate Selection" / "Capture & Translate (OCR)" actions.
+# "Translate Selection" / "Translate Clipboard" / "Capture & Translate (OCR)" actions.
 #
 # Idempotent: safe to re-run. Nothing here needs sudo — everything lands in
 # your home directory. (The optional runtime tools below are installed with apt
@@ -104,11 +104,15 @@ Terminal=false
 Categories=Utility;Office;
 Keywords=translate;translation;ocr;dictionary;
 StartupWMClass=ai-translate
-Actions=Selection;OCR;
+Actions=Selection;Clipboard;OCR;
 
 [Desktop Action Selection]
 Name=Translate Selection
 Exec=$BIN_DIR/$BIN_NAME selection
+
+[Desktop Action Clipboard]
+Name=Translate Clipboard
+Exec=$BIN_DIR/$BIN_NAME clipboard
 
 [Desktop Action OCR]
 Name=Capture & Translate (OCR)
@@ -142,8 +146,10 @@ UNIT
     # Make sure the user manager sees the Wayland/X11/desktop env the daemon needs.
     systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XAUTHORITY 2>/dev/null || true
     systemctl --user daemon-reload
-    systemctl --user enable --now "$APP_ID.service"
-    ok "Service enabled and started."
+    systemctl --user enable "$APP_ID.service"
+    # Restart also starts an inactive service and loads the new binary on upgrades.
+    systemctl --user restart "$APP_ID.service"
+    ok "Service enabled and restarted."
   else
     warn "No user systemd session detected (headless shell?). Start it from your KDE session with:"
     warn "    systemctl --user daemon-reload && systemctl --user enable --now $APP_ID.service"
@@ -172,9 +178,10 @@ cat <<NEXT
   preferred); your exact keys may differ. See / rebind them in
   System Settings > Shortcuts (component "AI Translate"):
     Meta+E  (else Ctrl+Alt+E / Meta+S)        translate the current selection
+    Meta+Shift+S                           translate copied clipboard text
     Meta+R  (else Ctrl+Alt+R / Meta+Shift+O)  capture a screen region, OCR, translate
     Meta+T  (else Ctrl+Alt+G / Meta+Shift+T)  open the type/paste popup
 
   Config file:   $("$BIN_DIR/$BIN_NAME" config-path 2>/dev/null || echo "~/.config/$BIN_NAME/config.toml")
-  Settings:      open the popup and click the gear (set AI key, proxy, etc.)
+  Settings:      open the popup and click the gear (AI key, proxy, import/export)
 NEXT

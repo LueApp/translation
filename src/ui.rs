@@ -1,10 +1,11 @@
 use crate::config::{Config, SourceConfig};
-use crate::{capture, translate};
+use crate::{capture, settings_transfer, translate};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::Duration;
 
 type TranslationMessage = Result<translate::Translation, String>;
 type ClipboardMessage = Result<(), String>;
+type SettingsMessage = Result<settings_transfer::Outcome, String>;
 
 fn word_count(text: &str) -> usize {
     text.split_whitespace().count()
@@ -21,6 +22,8 @@ pub struct TranslatorApp {
     pending: Option<Receiver<TranslationMessage>>,
     clipboard_pending: Option<Receiver<ClipboardMessage>>,
     clipboard_success_status: String,
+    settings_pending: Option<Receiver<SettingsMessage>>,
+    settings_status: String,
 }
 
 impl TranslatorApp {
@@ -83,14 +86,6 @@ impl TranslatorApp {
         }
         cc.egui_ctx.set_fonts(fonts);
 
-        // Scale fonts to the configured size (base 16).
-        let mut style = (*cc.egui_ctx.global_style()).clone();
-        let scale = (cfg.font_size / 16.0).max(0.5);
-        for (_ts, font_id) in style.text_styles.iter_mut() {
-            font_id.size = (font_id.size * scale).max(9.0);
-        }
-        cc.egui_ctx.set_global_style(style);
-
         let mut app = TranslatorApp {
             cfg,
             input: initial,
@@ -102,7 +97,10 @@ impl TranslatorApp {
             pending: None,
             clipboard_pending: None,
             clipboard_success_status: String::new(),
+            settings_pending: None,
+            settings_status: String::new(),
         };
+        app.apply_font_size(&cc.egui_ctx);
         if auto && !app.input.trim().is_empty() {
             app.start_translate(&cc.egui_ctx);
         }
@@ -142,11 +140,48 @@ impl TranslatorApp {
             ctx.request_repaint();
         });
     }
+
+    fn start_settings_transfer(&mut self, ctx: &egui::Context, export: bool) {
+        let cfg = export.then(|| self.cfg.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.settings_pending = Some(rx);
+        self.settings_status = "Choose a settings file…".into();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = settings_transfer::transfer(cfg).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
 }
 
 impl eframe::App for TranslatorApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+
+        if let Some(rx) = &self.settings_pending {
+            match rx.try_recv() {
+                Ok(outcome) => {
+                    self.settings_pending = None;
+                    self.settings_status = match outcome {
+                        Ok(settings_transfer::Outcome::Imported(cfg)) => {
+                            // Parse completely before replacing any current settings.
+                            self.cfg = cfg;
+                            self.apply_font_size(&ctx);
+                            "Settings imported · Save to keep them for future launches".into()
+                        }
+                        Ok(settings_transfer::Outcome::Exported) => "Settings exported".into(),
+                        Ok(settings_transfer::Outcome::Cancelled) => "Cancelled".into(),
+                        Err(error) => format!("Settings transfer failed: {error}"),
+                    };
+                }
+                Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(60)),
+                Err(TryRecvError::Disconnected) => {
+                    self.settings_pending = None;
+                    self.settings_status = "Settings transfer failed: worker disconnected".into();
+                }
+            }
+        }
 
         // Poll the background translation worker.
         if let Some(rx) = &self.pending {
@@ -350,6 +385,16 @@ mod tests {
 }
 
 impl TranslatorApp {
+    fn apply_font_size(&self, ctx: &egui::Context) {
+        let mut style = (*ctx.global_style()).clone();
+        style.text_styles = egui::Style::default().text_styles;
+        let scale = (self.cfg.font_size / 16.0).max(0.5);
+        for font_id in style.text_styles.values_mut() {
+            font_id.size = (font_id.size * scale).max(9.0);
+        }
+        ctx.set_global_style(style);
+    }
+
     /// Floating settings overlay: edit the config that's otherwise only in
     /// ~/.config/ai-translate/config.toml. Edits apply to this session
     /// immediately; **Save** persists them to disk for future launches.
@@ -364,6 +409,24 @@ impl TranslatorApp {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_max_width(420.0);
+                ui.horizontal(|ui| {
+                    ui.add_enabled_ui(self.settings_pending.is_none(), |ui| {
+                        if ui.button("Import settings…").clicked() {
+                            self.start_settings_transfer(ctx, false);
+                        }
+                        if ui.button("Export settings…").clicked() {
+                            self.start_settings_transfer(ctx, true);
+                        }
+                    });
+                    if self.settings_pending.is_some() {
+                        ui.spinner();
+                    }
+                });
+                ui.weak("Exports include API keys. Import replaces the current settings.");
+                if !self.settings_status.is_empty() {
+                    ui.label(&self.settings_status);
+                }
+                ui.separator();
                 egui::Grid::new("settings_grid")
                     .num_columns(2)
                     .spacing([8.0, 6.0])

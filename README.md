@@ -118,6 +118,13 @@ per-translation choice — proxy, AI key/endpoint/model, LibreTranslate URL/key.
 Edits apply to the current session immediately; **Save** persists them to
 `~/.config/ai-translate/config.toml` for future launches.
 
+Use **Import settings…** / **Export settings…** at the top of Settings to open
+a native file chooser and restore or back up a TOML configuration. Export includes
+the current session's settings, ordered translation sources, and API keys. Import
+replaces the current session's settings only after the file parses successfully;
+click **Save** to keep them for future launches. Existing `config.toml` files can
+also be imported. Cancelling the chooser leaves settings unchanged.
+
 ### Enable AI (recommended)
 
 Edit `~/.config/ai-translate/config.toml`:
@@ -183,6 +190,12 @@ systemctl --user restart app-io.github.lue.AiTranslate.service
 ```
 
 ## Build & install from source
+
+The latest prebuilt installer is
+[`ai-translate-0.1.2-x86_64-linux.tar.gz`](site/downloads/ai-translate-0.1.2-x86_64-linux.tar.gz).
+Verify its [SHA-256 checksum](site/downloads/ai-translate-0.1.2-x86_64-linux.tar.gz.sha256),
+extract the archive, and run `./install.sh` from the extracted folder. Re-running
+the installer upgrades the binary and restarts the global-hotkey daemon.
 
 ```bash
 cargo build --release

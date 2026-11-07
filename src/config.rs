@@ -1,6 +1,8 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 
 /// Persistent user configuration, stored at ~/.config/ai-translate/config.toml
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,8 +109,12 @@ impl Config {
             cfg.save()?;
             return Ok(cfg);
         }
-        let text = std::fs::read_to_string(&path)
-            .with_context(|| format!("reading {}", path.display()))?;
+        Self::read_from(&path)
+    }
+
+    pub fn read_from(path: &Path) -> Result<Config> {
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         let cfg: Config =
             toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
         Ok(cfg)
@@ -117,8 +123,22 @@ impl Config {
     pub fn save(&self) -> Result<()> {
         let dir = Self::dir()?;
         std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        self.write_to(&Self::path()?)
+    }
+
+    /// Settings backups include credentials, so restrict access to their owner.
+    pub fn write_to(&self, path: &Path) -> Result<()> {
         let text = toml::to_string_pretty(self)?;
-        std::fs::write(Self::path()?, text)?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        file.write_all(text.as_bytes())
+            .with_context(|| format!("writing {}", path.display()))?;
         Ok(())
     }
 }
@@ -126,6 +146,92 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TestFile(PathBuf);
+
+    impl TestFile {
+        fn new() -> Self {
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            Self(std::env::temp_dir().join(format!(
+                "ai-translate-settings-{}-{nonce}.toml",
+                std::process::id()
+            )))
+        }
+    }
+
+    impl Drop for TestFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn settings_file_round_trip_preserves_all_fields_and_credentials() {
+        let cfg = Config {
+            provider: "ai".into(),
+            source_lang: "ja".into(),
+            target_lang: "en".into(),
+            ocr_langs: "eng+jpn".into(),
+            ai_base_url: "https://example.com/v1".into(),
+            ai_model: "custom-model".into(),
+            ai_key: "key-with-\"quotes\"\nand-newline".into(),
+            libre_url: "https://example.com/translate".into(),
+            libre_key: "libre-secret".into(),
+            proxy_url: "socks5://127.0.0.1:7891".into(),
+            font_size: 22.0,
+            sources: vec![
+                SourceConfig {
+                    provider: "ai".into(),
+                    label: "主源".into(),
+                    ai_key: "source-secret".into(),
+                    timeout_secs: 7,
+                    ..SourceConfig::default()
+                },
+                SourceConfig::default(),
+            ],
+        };
+        let file = TestFile::new();
+        cfg.write_to(&file.0).unwrap();
+        let imported = Config::read_from(&file.0).unwrap();
+        assert_eq!(
+            toml::to_string(&imported).unwrap(),
+            toml::to_string(&cfg).unwrap()
+        );
+        assert_eq!(
+            std::fs::metadata(&file.0).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        // Re-exporting replaces the backup and also restricts an existing file.
+        std::fs::set_permissions(&file.0, std::fs::Permissions::from_mode(0o644)).unwrap();
+        Config::default().write_to(&file.0).unwrap();
+        assert_eq!(
+            toml::to_string(&Config::read_from(&file.0).unwrap()).unwrap(),
+            toml::to_string(&Config::default()).unwrap()
+        );
+        assert_eq!(
+            std::fs::metadata(&file.0).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
+    fn import_reports_invalid_and_missing_files() {
+        let file = TestFile::new();
+        assert!(Config::read_from(&file.0).is_err());
+        for invalid in ["not valid TOML", "font_size = 'large'", "sources = 3"] {
+            std::fs::write(&file.0, invalid).unwrap();
+            assert!(Config::read_from(&file.0).is_err());
+        }
+        std::fs::write(&file.0, "provider = 'ai'\nai_key = 'legacy-key'").unwrap();
+        let imported = Config::read_from(&file.0).unwrap();
+        assert_eq!(imported.ai_key, "legacy-key");
+        assert!(imported.sources.is_empty());
+        assert_eq!(imported.font_size, Config::default().font_size);
+    }
 
     #[test]
     fn legacy_config_and_source_sequence_round_trip() {

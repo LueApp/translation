@@ -2,6 +2,7 @@ mod capture;
 mod config;
 mod daemon;
 mod kde_shortcuts;
+mod settings_transfer;
 mod translate;
 mod ui;
 
