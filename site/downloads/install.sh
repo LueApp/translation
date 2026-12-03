@@ -174,9 +174,9 @@ echo
 ok "Done. AI Translate is installed."
 cat <<NEXT
 
-  Triggers are auto-assigned to the first free key (Meta+E / Meta+R / Meta+T
-  preferred); your exact keys may differ. See / rebind them in
-  System Settings > Shortcuts (component "AI Translate"):
+  KDE keeps your saved shortcuts, including shortcuts you disable. New actions
+  use the first available key from their list. See or change the assignments
+  in System Settings > Shortcuts (component "AI Translate"):
     Meta+E  (else Ctrl+Alt+E / Meta+S)        translate the current selection
     Meta+Shift+S                           translate copied clipboard text
     Meta+R  (else Ctrl+Alt+R / Meta+Shift+O)  capture a screen region, OCR, translate

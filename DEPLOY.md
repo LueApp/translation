@@ -14,8 +14,8 @@ site/
 ├── web2local.js                                 # "install / run from the page" logic
 ├── _headers                                     # security + caching + download headers
 └── downloads/
-    ├── ai-translate-0.1.2-x86_64-linux.tar.gz          # the download (6.7 MB)
-    ├── ai-translate-0.1.2-x86_64-linux.tar.gz.sha256   # checksum
+    ├── ai-translate-0.1.3-x86_64-linux.tar.gz          # the download (6.7 MB)
+    ├── ai-translate-0.1.3-x86_64-linux.tar.gz.sha256   # checksum
     ├── install.sh                                       # standalone installer
     └── install-remote.sh                                # download+verify+install (used by web2local)
 ```
@@ -102,14 +102,14 @@ Either way, attach the domain:
 curl -sI https://translate.lue-app.com/ | grep -i '200\|content-type'
 
 # download is served with the right headers (attachment + immutable cache)
-curl -sI https://translate.lue-app.com/downloads/ai-translate-0.1.2-x86_64-linux.tar.gz \
+curl -sI https://translate.lue-app.com/downloads/ai-translate-0.1.3-x86_64-linux.tar.gz \
   | grep -iE 'content-type|content-disposition|cache-control'
 
 # checksum matches what's on the page
-curl -sL https://translate.lue-app.com/downloads/ai-translate-0.1.2-x86_64-linux.tar.gz -o /tmp/ait.tar.gz
-curl -sL https://translate.lue-app.com/downloads/ai-translate-0.1.2-x86_64-linux.tar.gz.sha256
+curl -sL https://translate.lue-app.com/downloads/ai-translate-0.1.3-x86_64-linux.tar.gz -o /tmp/ait.tar.gz
+curl -sL https://translate.lue-app.com/downloads/ai-translate-0.1.3-x86_64-linux.tar.gz.sha256
 sha256sum /tmp/ait.tar.gz
-# expected: b2f2fbbe02e8308de315c5a1d3acd2e5a3a280dae4082e702bf04fca6eed23f5
+# expected: ee312220c2cdc21cb3a17c1ebdc21cfbb22ff02757a9cd19e6105f6e2982c36f
 ```
 
 Open the page, toggle **中文 / EN**, and click **Download for Linux** — it should
@@ -126,7 +126,7 @@ cd /home/lue/boring/translation
 VER=0.2.0                      # new version
 PKG="ai-translate-${VER}-x86_64-linux"
 
-# stage + strip + package (mirror of how 0.1.2 was built)
+# stage + strip + package
 rm -rf "/tmp/$PKG" && mkdir -p "/tmp/$PKG"
 cp target/release/ai-translate "/tmp/$PKG/ai-translate" && strip "/tmp/$PKG/ai-translate"
 cp site/downloads/install.sh "/tmp/$PKG/install.sh"
@@ -135,11 +135,11 @@ tar -czf "site/downloads/$PKG.tar.gz" -C /tmp "$PKG"
 ```
 
 Then update the version, filename, size, and sha256 in `site/index.html` (search
-for the old version string and the old short sha shown in the hero), bump `VER`
-in `site/downloads/install-remote.sh` (the web2local installer pins the version),
-delete the old tarball, and redeploy with the same
-`wrangler deploy` / `pages deploy` command. The versioned filename means old
-links keep resolving and the `immutable` cache header is always correct.
+for the old version string and the old short sha shown in the hero), and bump
+`VER` in `site/downloads/install-remote.sh` (the web2local installer pins the
+version). Keep older archives so versioned download links and cached installers
+keep working. Push the release commit to `master` for the Git-connected
+Cloudflare Worker, or use the deploy command for a manually managed site.
 
 ## Notes
 

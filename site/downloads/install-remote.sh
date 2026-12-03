@@ -12,7 +12,7 @@
 
 set -euo pipefail
 
-VER="0.1.2"
+VER="0.1.3"
 BASE="https://translate.lue-app.com/downloads"
 PKG="ai-translate-${VER}-x86_64-linux"
 
