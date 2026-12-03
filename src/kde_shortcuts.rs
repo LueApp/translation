@@ -5,6 +5,7 @@ use zbus::{Connection, Proxy};
 
 const COMPONENT: &str = "io.github.lue.AiTranslate";
 const COMPONENT_FRIENDLY: &str = "AI Translate";
+const SET_PRESENT: u32 = 2;
 
 // Qt keyboard modifier flags.
 const SHIFT: i32 = 0x0200_0000;
@@ -24,11 +25,10 @@ struct Sc {
 
 /// Native KDE global shortcuts via the KGlobalAccel D-Bus API.
 ///
-/// zbus is used only for the one-shot registration (it lets us set the *active*
-/// key with no consent dialog, unlike the GlobalShortcuts portal). We then keep
-/// that connection alive (so KGlobalAccel keeps the component active) and watch
-/// for presses by parsing `busctl monitor` in a blocking thread — this avoids
-/// zbus's tokio-executor fragility on the long-lived signal path.
+/// zbus is used only for the one-shot registration, which activates the keys
+/// managed by KDE System Settings. We keep that connection alive and watch for
+/// presses by parsing `busctl monitor` in a blocking thread. This avoids zbus's
+/// tokio-executor fragility on the long-lived signal path.
 pub async fn run() -> Result<()> {
     let shortcuts = [
         Sc {
@@ -78,6 +78,12 @@ pub async fn run() -> Result<()> {
     .await
     .context("KGlobalAccel proxy")?;
 
+    // KDE lists existing actions even when their shortcut is disabled.
+    let existing_actions: Vec<Vec<String>> = kga
+        .call("allActionsForComponent", &(vec![COMPONENT],))
+        .await
+        .context("list existing KDE shortcut actions")?;
+
     for s in &shortcuts {
         let action_id = vec![
             COMPONENT.to_string(),
@@ -90,24 +96,37 @@ pub async fn run() -> Result<()> {
             .await
             .with_context(|| format!("doRegister {}", s.id))?;
 
-        let mut chosen = None;
-        for (label, code) in &s.candidates {
-            let keys = vec![*code];
-            // flags: IsDefault(1) | SetPresent(2) | NoAutoloading(4) = 7.
-            // SetPresent is what actually ACTIVATES the KWin grab; without it the
-            // key is only reserved (invokeShortcut works but real presses don't).
-            let assigned: Vec<i32> = kga
-                .call("setShortcut", &(action_id.clone(), keys.clone(), 7u32))
-                .await
-                .unwrap_or_default();
-            if assigned.first().copied().unwrap_or(0) == *code {
-                chosen = Some(*label);
-                break;
+        let mut initial_keys = Vec::new();
+        let mut initial_label = None;
+        if !existing_actions
+            .iter()
+            .any(|id| id.get(1).is_some_and(|name| name == s.id))
+        {
+            for &(label, code) in &s.candidates {
+                let available: bool = kga
+                    .call("isGlobalShortcutAvailable", &(code, COMPONENT))
+                    .await
+                    .with_context(|| format!("check availability of {label} for {}", s.id))?;
+                if available {
+                    initial_keys.push(code);
+                    initial_label = Some(label);
+                    break;
+                }
             }
         }
-        match chosen {
-            Some(label) => eprintln!("[kde] {} -> {}", s.id, label),
-            None => eprintln!("[kde] {} -> NO FREE KEY (all candidates taken)", s.id),
+
+        // SetPresent activates the shortcut. Leaving NoAutoloading clear lets
+        // KDE use its saved keys, including an intentionally empty assignment.
+        let assigned: Vec<i32> = kga
+            .call("setShortcut", &(action_id, &initial_keys, SET_PRESENT))
+            .await
+            .with_context(|| format!("activate KDE shortcut {}", s.id))?;
+        match initial_label {
+            Some(label) if assigned == initial_keys => eprintln!("[kde] {} -> {label}", s.id),
+            _ if assigned.iter().any(|&code| code != 0) => {
+                eprintln!("[kde] {} -> KDE assignment", s.id);
+            }
+            _ => eprintln!("[kde] {} -> unassigned", s.id),
         }
     }
 
